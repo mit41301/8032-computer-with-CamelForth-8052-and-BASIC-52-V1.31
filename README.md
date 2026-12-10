@@ -22,4 +22,16 @@ Version 1.4 - as of 19 Mar 2001
 
 Download [CamelForth/8052](http://www.camelforth.com/download.php?view.16)
 
+## Assembler
+
+MetaLink 8051 Assembler  
+PseudoSam A51 Assembler  
+
+Can be found at  
+
+http://www.camelforth.com/download.php?list.4  
+
+It runs under DOS and we need DOSBox to run under Windows 10/11  
+
+
 
