@@ -118,7 +118,7 @@ IMMED	equ	0FEh   ; flag for Immediate word
 NONIMMED	equ	0FFh
 
 ; 8051 EQUATES
-$MOD8F000  		; Include regsiter definition file.
+; $MOD8F000  		; Include regsiter definition file.
 dr1	equ	01h
 dr2	equ	02h   ; r2-r5 accessed as
 dr3	equ	03h   ; direct registers;
