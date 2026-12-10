@@ -33,5 +33,12 @@ http://www.camelforth.com/download.php?list.4
 
 It runs under DOS and we need DOSBox to run under Windows 10/11  
 
-
+```
+8051 Cross-Assembler, Version 1.2h
+     (c) Copyright 1984, 1985, 1986, 1987, 1988, 1989, 1990
+         by MetaLink Corporation
+     First pass
+     Second pass
+     ASSEMBLY COMPLETE, 0 ERRORS FOUND
+ ```
 
