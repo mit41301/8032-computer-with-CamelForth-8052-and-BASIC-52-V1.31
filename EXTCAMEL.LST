@@ -1,0 +1,827 @@
+EXTCAMEL                                                                                             PAGE 1
+
+                       1    $MOD52
+                       2    ;$PI
+                       3    $PAGELENGTH(60) ;set page length to 60 lines per page
+                       4    $PW(111) ;set page width to 111 characters per line
+                       5    ;$DEVICE(AT89S8253) ;select AT89S8253 model
+                       6    ;$DEVICE(AT89C51) ;select AT89C51 model
+                       7    ;****************************************************************************
+                       8    ;*                        BASIC-52 V1.31 enhancements                       *
+                       9    ;*          The following code enhanced BASIC-52 with new commands          *
+                      10    ;*               for I2C communicatin and read / write to SFR               *
+                      11    ;*--------------------------------------------------------------------------*
+                      12    ;* (C) H.-J. Boehling & D. Wulf 14.11.01                                    *
+                      13    ;*     http://home.arcor.de/h.boehling                                      *
+                      14    ;*     H-Boehling@gmx.de                                                    *
+                      15    ;****************************************************************************
+                      16    ;*
+                      17    ;* Four new I2C communication commands as I2C-bus master.
+                      18    ;*
+                      19    ;* The syntax to use is:
+                      20    ;*
+                      21    ;*     I2CSTART           Sends a start condition to I2C bus.
+                      22    ;*                        - Returns with busy, time out or status clear.  
+                      23    ;*     I2CSTOP            Sends a stop condition to I2C bus.
+                      24    ;*                        - Returns with time out or status clear.
+                      25    ;*     I2CPUT [byte]      Sends a byte to the I2C bus.
+                      26    ;*                        - Returns with time out, no acknowledge or clear.
+                      27    ;*     I2CGET [variable]  Reads a byte from I2C to a BASIC variable.
+                      28    ;*                        - Set 18H (status) to 1 to send no acknowledge:
+                      29    ;*                           DBY(18H) = 1 : I2CGET B : I2CSTOP : PRINT B
+                      30    ;*                        - Returns with time out or status clear. 
+                      31    ;*   
+                      32    ;* Register 18H is the I2C communication status register; useage is:
+                      33    ;*
+                      34    ;*     STATUS=DBY(18H)
+                      35    ;*      IF STATUS.AND.2=2 PRINT "Time out error!"
+                      36    ;*      IF STATUS.AND.4=4 PRINT "Busy error!"
+                      37    ;*      IF STATUS.AND.8=8 PRINT "No acknowlege error!"
+                      38    ;*
+                      39    ;*---------------------------------------------------------------------------
+                      40    ;*
+                      41    ;* Two new commands to read from or write to a special funkton register:
+                      42    ;*
+                      43    ;*     WRSFR ([address]) [byte]      Writes to a special funkton register.
+                      44    ;*
+                      45    ;*     RDSFR ([address]) [variable]  Reads from a special funkton register.
+                      46    ;*
+                      47    ;* [address] is the address of the SFR and had to be a value between 
+                      48    ;* 128 (080H) and 255 (0FFH).
+                      49    ;*
+                      50    ;****************************************************************************
+                      51    ; TYPING CAMEL will invoke the CamelForth 8052 at 0A000H
+                      52    ;----- Definitions ----------------------------------------------------------
+                      53    
+  0096                54    SDA             bit     P1.6                    ;I2C serial data line.
+  0095                55    SCL             bit     P1.5                    ;I2C serial clock line.
+                      56    
+  0018                57    status          equ     018H                    ;Communication status.
+                      58    
+EXTCAMEL                                                                                             PAGE 2
+
+  000B                59    temp1           equ     11                      ;Temp. storage.
+                      60    
+  002D                61    xbit            bit     45                      ;Command extension present.
+                      62     
+                      63    ; the following bits will be set in the status byte:
+                      64    
+  0002                65    tout            equ     00000010B               ;I2C time out status.
+  0004                66    busy            equ     00000100B               ;I2C bus busy status.
+  0008                67    nack            equ     00001000B               ;Slave sends no acknowledge.
+                      68                                                    
+                      69    ;----------------------------------------------------------------------------
+                      70    ; The following code is necessary to notify the new statements to BASIC.
+                      71    
+2002                  72                    org     2002H                   ;5Ah at 2002h tells BASIC-52
+2002 5A               73                    db      5AH                     ;to call 2048h (see below).
+                      74                    
+2048                  75                    org     2048H                   ;Set bit 45 to tell BASIC-52
+                      76                                                    ;that custom commands or
+2048 D22D             77                    setb    xbit                    ;instructions have been
+204A 22               78                    ret                             ;added.
+                      79                    
+2070                  80                    org     2070H                   ;Store starting address of
+2070 902400           81                    mov     dptr,#vectortable       ;vector table.
+2073 22               82                    ret
+                      83                    
+2078                  84                    org     2078H                   ;Store starting address of
+2078 90240E           85                    mov     dptr,#tokentable        ;token table.
+207B 22               86                    ret
+                      87    
+                      88    ; The old code for BASIC-52 V1.3 overwrite 2090H, but this address had to be
+                      89    ; used for a user reset routine! So the code now starts at here:
+                      90    
+                      91    ;===== Here starts the code for the new BASIC statements ====================
+2300                  92            org 2300h
+2300                  93    RUN_CAMEL:
+2300 02A000           94                    ljmp 0A000H
+2303 22               95                    ret
+                      96    
+2400                  97                    org     2400h                   ;use any available address
+                      98    
+2400                  99    vectortable:                                    ;Vector table starts here.
+                     100                                                    ;Label to branch on:
+2400 2449            101                    dw      i2cstart                ;I2CSTART command
+2402 245F            102                    dw      i2cstop                 ;I2CSTOP command
+2404 246B            103                    dw      i2cput                  ;I2CPUT command
+2406 249B            104                    dw      i2cget                  ;I2CGET command
+2408 254A            105                    dw      wrsfr                   ;WRSFR command
+240A 2522            106                    dw      rdsfr                   ;RDSFR command
+240C 2300            107                    dw  run_camel
+                     108    
+240E                 109    tokentable:                                     ;Token table starts here.
+240E 10              110                    db      10H                     ;1. user defined token for
+240F 49324353        111                    db      'I2CSTART'              ;command name.
+2413 54415254   
+2417 00              112                    db      0                       ;End of token indicator
+2418 11              113                    db      11H                     ;2.
+2419 49324353        114                    db      'I2CSTOP'
+241D 544F50     
+EXTCAMEL                                                                                             PAGE 3
+
+2420 00              115                    db      0
+2421 12              116                    db      12H                     ;3.
+2422 49324350        117                    db      'I2CPUT'
+2426 5554       
+2428 00              118                    db      0
+2429 13              119                    db      13H                     ;4.
+242A 49324347        120                    db      'I2CGET'
+242E 4554       
+2430 00              121                    db      0
+2431 14              122                    db      14H                     ;5.
+2432 57525346        123                    db      'WRSFR'
+2436 52         
+2437 00              124                    db      0
+2438 15              125                    db      15H                     ;6.
+2439 52445346        126                    db      'RDSFR'
+243D 52         
+243E 00              127                    db      0
+243F 16              128                    db      16H                                             ;7
+2440 43414D45        129                    db      'CAMEL'
+2444 4C         
+2445 00              130                    db  00
+                     131    ;----- The following is necessary to get no problem with variable names -----
+                     132    
+2446 DF              133                    db      0DFH                    ;Dummy token.
+2447 7F              134                    db      07FH                    ;Unused dummy char.
+                     135    
+                     136    ;----------------------------------------------------------------------------
+                     137    
+2448 FF              138                    db      0FFH                    ;End of tokenlist indicator.
+                     139    
+                     140    ;----------------------------------------------------------------------------
+                     141    
+                     142    ;===== i2cstart - sends an I2C start condition to beginn communication ======
+                     143    
+2449 1224C3          144    i2cstart:       call    SCLhigh                 ;Set SCL to high.
+244C 7F04            145                    mov     R7,#4                   ;Load time out counter.
+244E D296            146    setSDA:         setb    SDA                     ;Set SDA to high.
+2450 209606          147                    jb      SDA,ishigh              ;If not high bus is busy.
+2453 DFF9            148                    djnz    R7,setSDA               ;If not try until R7 is zero.
+2455 431804          149                    orl     status,#busy            ;Set busy status.
+2458 22              150                    ret                             ;return to BASIC.
+                     151    
+2459 C296            152    ishigh:         clr     SDA                     ;Set start condition.
+245B 531800          153                    anl     status,#0               ;Clear I2C status.
+245E 22              154                    ret                             ;return to BASIC.
+                     155    
+                     156    ;===== i2cstop - sends an I2C stop condition to end communication ===========
+                     157    
+245F 531800          158    i2cstop:        anl     status,#0               ;Clear I2C status.
+2462 C296            159                    clr     SDA                     ;Get SDA ready for stop.
+2464 91C3            160                    acall   SCLhigh                 ;Set clock for stop.
+2466 91C2            161                    acall   delay                   ;Delay 4 machine cycles.
+2468 D296            162                    setb    SDA                     ;Set stop condition.
+246A 22              163                    ret                             ;Return to BASIC.
+                     164    
+                     165    ;===== i2cput - sends a byte from a BASIC value out to the I2C bus ==========
+                     166    
+                     167    ;----- Get value and test for 8 bit only ------------------------------------
+EXTCAMEL                                                                                             PAGE 4
+
+                     168    
+246B 7439            169    i2cput:         mov     A,#39H                  ;Put value to send on
+246D 120030          170                    lcall   30H                     ;argument stack.
+2470 7401            171                    mov     A,#1                    ;change value to 16 bit
+2472 120030          172                    lcall   30H                     ;integer and write to R3:R1
+2475 BB0058          173                    cjne    R3,#0,i2cerror          ;If R3 not zero then 
+                     174                                                    ;value bigger than 0FFH.
+                     175                                                    ;8 bit integer only error.
+                     176    
+                     177    ;----- Send byte to I2C bus -------------------------------------------------
+                     178    
+2478 E9              179                    mov     A,R1                    ;Load byte to send.
+2479 7E08            180                    mov     R6,#8                   ;Load bit counter
+247B C295            181    send:           clr     SCL                     ;Make clock low
+247D 91C2            182                    acall   delay                   ;Delay 4 machine cycles.
+247F 33              183                    rlc     A                       ;Rotate data bit to C.
+2480 9296            184                    mov     SDA,C                   ;Put data bit on pin.
+2482 91C3            185                    acall   SCLhigh                 ;Send clock.
+2484 91C2            186                    acall   delay                   ;Delay 4 machine cycles.
+2486 DEF3            187                    djnz    R6,send                 ;Repeat until all bits sent.
+                     188    
+                     189    ;----- Read acknowledge from slave ------------------------------------------
+                     190            
+2488 C295            191                    clr     SCL                     ;Make clock low.
+248A 91C2            192                    acall   delay                   ;Delay 4 machine cycles.
+248C D296            193                    setb    SDA                     ;Release line for acknowledge.
+248E 91C3            194                    acall   SCLhigh                 ;Send clock for acknowlege.
+2490 91C2            195                    acall   delay                   ;Delay 4 machine cycles.
+2492 309603          196                    jnb     SDA,ackok               ;Check for valid acknowledge.
+2495 431808          197                    orl     status,#nack            ;Set no acknowledge status.
+2498 C295            198    ackok:          clr     SCL                     ;Finish acknowledge bit.
+249A 22              199                    ret                             ;Return to BASIC.
+                     200    
+                     201    ;===== i2cget - Reads one byte from I2C bus to the argument stack ===========
+                     202    
+249B 7E08            203    i2cget:         mov     R6,#8                   ;Load bit counter
+249D C295            204    read:           clr     SCL                     ;Make clock low.
+249F 91C2            205                    acall   delay                   ;Delay 4 machine cycles.
+24A1 91C3            206                    acall   SCLhigh                 ;Send clock.
+24A3 91C2            207                    acall   delay                   ;Delay 4 machine cycles.
+24A5 A296            208                    mov     C,SDA                   ;Get data bit from pin.
+24A7 33              209                    rlc     A                       ;Rotate bit into result byte.
+24A8 DEF3            210                    djnz    R6,read                 ;Repeat until all received.
+                     211    
+                     212    ;----- Put received byte on argument stack ----------------------------------
+                     213    
+24AA F8              214                    mov     R0,A                    ;Load R0 with reseived byte.
+24AB 7A00            215                    mov     R2,#0                   ;Set high byte to zero.
+24AD 749A            216                    mov     A,#9AH                  ;Put byte on argument stack
+24AF 120030          217                    lcall   30H                     ;with BASIC funktion.
+                     218    
+                     219    ;----- Send acknowledge to slave --------------------------------------------
+                     220    
+24B2 C295            221                    clr     SCL                     ;Set clock low.
+24B4 91C2            222                    acall   delay                   ;Delay 4 machine cycles.
+24B6 E518            223                    mov     A,status                ;Load acknowledge bit
+24B8 13              224                    rrc     A                       ;into C and
+24B9 9296            225                    mov     SDA,C                   ;send acknowledge bit.
+EXTCAMEL                                                                                             PAGE 5
+
+24BB 91C3            226                    acall   SCLhigh                 ;Send acknowledge clock.
+                     227    
+                     228    ;----- Set variable to received byte ----------------------------------------
+                     229    
+24BD 7443            230                    mov     A,#43H                  ;Set next variable to value
+24BF 020030          231                    ljmp    30H                     ;on argument stack and
+                     232                                                    ;return to BASIC.
+                     233    
+                     234    ;----- delay - generates a delay of 4 machine cycles ------------------------
+                     235    
+24C2 22              236    delay:          ret                             ;4 cycles for CALL and RET.
+                     237    
+                     238    ;----- SCLhigh - sends SCL pin high and waits for any clock stretching ------
+                     239    
+24C3 7F04            240    SCLhigh:        mov     R7,#4                   ;Load time out counter.
+24C5 D295            241    setSCL:         setb    SCL                     ;Set SCL to high.
+24C7 209505          242                    jb      SCL,quit                ;If SCL actually high return.
+24CA DFF9            243                    djnz    R7,setSCL               ;If not try until R7 is zero.
+24CC 431802          244                    orl     status,#tout            ;Set status time out.
+24CF 22              245    quit:           ret
+                     246    
+                     247    ;----- error - sends an error message to the terminal -----------------------
+                     248    
+24D0 7407            249    i2cerror:       mov     A,#7                    ;Send CR/LF
+24D2 120030          250                    lcall   30H
+24D5 7B24            251                    mov     R3,#high i2cerrmsg      ;Set string address.
+24D7 79E4            252                    mov     R1,#low i2cerrmsg
+24D9 D234            253    error:          setb    34H                     ;Read string from code memory.
+24DB 7406            254                    mov     A,#6                    ;Send String to
+24DD 120030          255                    lcall   30H                     ;terminal.
+24E0 E4              256                    clr     A
+24E1 020030          257                    ljmp    30H                     ;Back to command mode.
+                     258    
+24E4 4552524F        259    i2cerrmsg:      db 'ERROR: BAD I2CPUT ARGUMENT'
+24E8 523A2042   
+24EC 41442049   
+24F0 32435055   
+24F4 54204152   
+24F8 47554D45   
+24FC 4E54       
+24FE 22              260                    db      22H                     ;End of text.   
+                     261    
+24FF 4552524F        262    sfrerrmsg:      db 'ERROR: BAD SFR ARGUMENT'
+2503 523A2042   
+2507 41442053   
+250B 46522041   
+250F 5247554D   
+2513 454E54     
+2516 22              263                    db      22H                     ;End of text.
+                     264    
+2517 7407            265    sfrerror:       mov     A,#7                    ;Send CR/LF
+2519 120030          266                    lcall   30H
+251C 7B24            267                    mov     R3,#high sfrerrmsg      ;Set string address.
+251E 79FF            268                    mov     R1,#low sfrerrmsg
+2520 80B7            269                    sjmp    error
+                     270    
+                     271    ;===== rdsfr - read from special funtion register ==========================
+                     272    
+EXTCAMEL                                                                                             PAGE 6
+
+2522 7439            273    rdsfr:          mov     A,#39H                  ;Put address from text to
+2524 120030          274                    lcall   30H                     ;argument stack.
+                     275    
+2527 7401            276                    mov     A,#1                    ;change value to 16 bit
+2529 120030          277                    lcall   30H                     ;integer and write to R3:R1
+                     278    
+252C BB00E8          279                    cjne    R3,#0,sfrerror          ;If R3 not zero then error.
+252F E9              280                    mov     A,R1                    ;Address to Acc.
+2530 30E7E4          281                    jnb     Acc.7,sfrerror          ;If address less then 80H! 
+2533 FC              282                    mov     R4,A                    ;Address to R4.
+                     283    
+2534 758291          284                    mov     DPL,#low sfrgettab      ;Set DPTR to jump
+2537 758325          285                    mov     DPH,#high sfrgettab     ;table.
+253A 122572          286                    call    do_sfr                  ;Read SFR.
+                     287    
+253D F8              288                    mov     R0,A                    ;Load R0 with SFR byte.
+253E 7A00            289                    mov     R2,#0                   ;Set high byte to zero.
+2540 749A            290                    mov     A,#9AH                  ;Put byte on argument stack
+2542 120030          291                    lcall   30H
+                     292    
+                     293    ;----- Set variable to SFR byte ---------------------------------------------
+                     294    
+2545 7443            295                    mov     A,#43H                  ;Set next variable to value
+2547 020030          296                    ljmp    30H                     ;on argument stack and
+                     297                                                    ;return to BASIC.
+                     298    
+                     299    ;===== wrsfr - write to special funtion register ============================
+                     300    
+254A 7439            301    wrsfr:          mov     A,#39H                  ;Put address from text to
+254C 120030          302                    lcall   30H                     ;argument stack.
+                     303    
+254F 7401            304                    mov     A,#1                    ;change value to 16 bit
+2551 120030          305                    lcall   30H                     ;integer and write to R3:R1
+2554 BB00C0          306                    cjne    R3,#0,sfrerror          ;If R3 not zero then error
+2557 E9              307                    mov     A,R1                    ;or
+2558 30E7BC          308                    jnb     Acc.7,sfrerror          ;if address less then 80H! 
+255B 890B            309                    mov     temp1,R1                ;Save address.
+                     310    
+255D 7439            311                    mov     A,#39H                  ;Put value to write on
+255F 120030          312                    lcall   30H                     ;argument stack.
+                     313    
+2562 7401            314                    mov     A,#1                    ;change value to 16 bit
+2564 120030          315                    lcall   30H                     ;integer and write to R3:R1
+2567 BB00AD          316                    cjne    R3,#0,sfrerror          ;If R3 not zero then 
+                     317                                                    ;8 bit integer only error.
+256A 75828F          318                    mov     DPL,#low sfrputtab      ;Set DPTR to jump
+256D 758325          319                    mov     DPH,#high sfrputtab     ;table.
+2570 AC0B            320                    mov     R4,temp1                ;Address to write to R4.
+                     321    
+                     322    ;----- do_sfr - read from or wright to SFR ----------------------------------
+                     323    
+                     324    ;----- Calculate the jump ---------------------------------------------------
+                     325    
+2572 EC              326    do_sfr:         mov     A,R4                    ;Address to Acc
+2573 2480            327                    add     A,#80H
+2575 FC              328                    mov     R4,A
+2576 7800            329                    mov     R0,#0
+2578 25E0            330                    add     A,ACC                   ;*2
+EXTCAMEL                                                                                             PAGE 7
+
+257A C8              331                    xch     A,R0
+257B 35E0            332                    addc    A,ACC                   ;carry
+257D C8              333                    xch     A,R0
+257E 25E0            334                    add     A,ACC                   ;*4
+2580 C8              335                    xch     A,R0
+2581 35E0            336                    addc    A,ACC                   ;carry
+2583 C8              337                    xch     A,R0
+                     338    
+                     339    ;----- Load DPTR with offset and jump ---------------------------------------
+                     340    
+2584 2582            341                    add     A,DPL
+2586 F582            342                    mov     DPL,A
+2588 E8              343                    mov     A,R0
+2589 3583            344                    addc    A,DPH
+258B F583            345                    mov     DPH,A
+258D EC              346                    mov     A,R4
+258E 73              347                    jmp     @A+DPTR                 ;Jump into table.
+                     348    
+                     349    ;----- The direct addressing table ------------------------------------------
+                     350    
+258F 8980            351    sfrputtab:      mov     128,R1
+2591 E580            352    sfrgettab:      mov     A,128
+2593 22              353                    ret
+2594 8981            354                    mov     129,R1
+2596 E581            355                    mov     A,129
+2598 22              356                    ret
+2599 8982            357                    mov     130,R1
+259B E582            358                    mov     A,130
+259D 22              359                    ret
+259E 8983            360                    mov     131,R1
+25A0 E583            361                    mov     A,131
+25A2 22              362                    ret
+25A3 8984            363                    mov     132,R1
+25A5 E584            364                    mov     A,132
+25A7 22              365                    ret
+25A8 8985            366                    mov     133,R1
+25AA E585            367                    mov     A,133
+25AC 22              368                    ret
+25AD 8986            369                    mov     134,R1
+25AF E586            370                    mov     A,134
+25B1 22              371                    ret
+25B2 8987            372                    mov     135,R1
+25B4 E587            373                    mov     A,135
+25B6 22              374                    ret
+25B7 8988            375                    mov     136,R1
+25B9 E588            376                    mov     A,136
+25BB 22              377                    ret
+25BC 8989            378                    mov     137,R1
+25BE E589            379                    mov     A,137
+25C0 22              380                    ret
+25C1 898A            381                    mov     138,R1
+25C3 E58A            382                    mov     A,138
+25C5 22              383                    ret
+25C6 898B            384                    mov     139,R1
+25C8 E58B            385                    mov     A,139
+25CA 22              386                    ret
+25CB 898C            387                    mov     140,R1
+25CD E58C            388                    mov     A,140
+EXTCAMEL                                                                                             PAGE 8
+
+25CF 22              389                    ret
+25D0 898D            390                    mov     141,R1
+25D2 E58D            391                    mov     A,141
+25D4 22              392                    ret
+25D5 898E            393                    mov     142,R1
+25D7 E58E            394                    mov     A,142
+25D9 22              395                    ret
+25DA 898F            396                    mov     143,R1
+25DC E58F            397                    mov     A,143
+25DE 22              398                    ret
+25DF 8990            399                    mov     144,R1
+25E1 E590            400                    mov     A,144
+25E3 22              401                    ret
+25E4 8991            402                    mov     145,R1
+25E6 E591            403                    mov     A,145
+25E8 22              404                    ret
+25E9 8992            405                    mov     146,R1
+25EB E592            406                    mov     A,146
+25ED 22              407                    ret
+25EE 8993            408                    mov     147,R1
+25F0 E593            409                    mov     A,147
+25F2 22              410                    ret
+25F3 8994            411                    mov     148,R1
+25F5 E594            412                    mov     A,148
+25F7 22              413                    ret
+25F8 8995            414                    mov     149,R1
+25FA E595            415                    mov     A,149
+25FC 22              416                    ret
+25FD 8996            417                    mov     150,R1
+25FF E596            418                    mov     A,150
+2601 22              419                    ret
+2602 8997            420                    mov     151,R1
+2604 E597            421                    mov     A,151
+2606 22              422                    ret
+2607 8998            423                    mov     152,R1
+2609 E598            424                    mov     A,152
+260B 22              425                    ret
+260C 8999            426                    mov     153,R1
+260E E599            427                    mov     A,153
+2610 22              428                    ret
+2611 899A            429                    mov     154,R1
+2613 E59A            430                    mov     A,154
+2615 22              431                    ret
+2616 899B            432                    mov     155,R1
+2618 E59B            433                    mov     A,155
+261A 22              434                    ret
+261B 899C            435                    mov     156,R1
+261D E59C            436                    mov     A,156
+261F 22              437                    ret
+2620 899D            438                    mov     157,R1
+2622 E59D            439                    mov     A,157
+2624 22              440                    ret
+2625 899E            441                    mov     158,R1
+2627 E59E            442                    mov     A,158
+2629 22              443                    ret
+262A 899F            444                    mov     159,R1
+262C E59F            445                    mov     A,159
+262E 22              446                    ret
+EXTCAMEL                                                                                             PAGE 9
+
+262F 89A0            447                    mov     160,R1
+2631 E5A0            448                    mov     A,160
+2633 22              449                    ret
+2634 89A1            450                    mov     161,R1
+2636 E5A1            451                    mov     A,161
+2638 22              452                    ret
+2639 89A2            453                    mov     162,R1
+263B E5A2            454                    mov     A,162
+263D 22              455                    ret
+263E 89A3            456                    mov     163,R1
+2640 E5A3            457                    mov     A,163
+2642 22              458                    ret
+2643 89A4            459                    mov     164,R1
+2645 E5A4            460                    mov     A,164
+2647 22              461                    ret
+2648 89A5            462                    mov     165,R1
+264A E5A5            463                    mov     A,165
+264C 22              464                    ret
+264D 89A6            465                    mov     166,R1
+264F E5A6            466                    mov     A,166
+2651 22              467                    ret
+2652 89A7            468                    mov     167,R1
+2654 E5A7            469                    mov     A,167
+2656 22              470                    ret
+2657 89A8            471                    mov     168,R1
+2659 E5A8            472                    mov     A,168
+265B 22              473                    ret
+265C 89A9            474                    mov     169,R1
+265E E5A9            475                    mov     A,169
+2660 22              476                    ret
+2661 89AA            477                    mov     170,R1
+2663 E5AA            478                    mov     A,170
+2665 22              479                    ret
+2666 89AB            480                    mov     171,R1
+2668 E5AB            481                    mov     A,171
+266A 22              482                    ret
+266B 89AC            483                    mov     172,R1
+266D E5AC            484                    mov     A,172
+266F 22              485                    ret
+2670 89AD            486                    mov     173,R1
+2672 E5AD            487                    mov     A,173
+2674 22              488                    ret
+2675 89AE            489                    mov     174,R1
+2677 E5AE            490                    mov     A,174
+2679 22              491                    ret
+267A 89AF            492                    mov     175,R1
+267C E5AF            493                    mov     A,175
+267E 22              494                    ret
+267F 89B0            495                    mov     176,R1
+2681 E5B0            496                    mov     A,176
+2683 22              497                    ret
+2684 89B1            498                    mov     177,R1
+2686 E5B1            499                    mov     A,177
+2688 22              500                    ret
+2689 89B2            501                    mov     178,R1
+268B E5B2            502                    mov     A,178
+268D 22              503                    ret
+268E 89B3            504                    mov     179,R1
+EXTCAMEL                                                                                             PAGE 10
+
+2690 E5B3            505                    mov     A,179
+2692 22              506                    ret
+2693 89B4            507                    mov     180,R1
+2695 E5B4            508                    mov     A,180
+2697 22              509                    ret
+2698 89B5            510                    mov     181,R1
+269A E5B5            511                    mov     A,181
+269C 22              512                    ret
+269D 89B6            513                    mov     182,R1
+269F E5B6            514                    mov     A,182
+26A1 22              515                    ret
+26A2 89B7            516                    mov     183,R1
+26A4 E5B7            517                    mov     A,183
+26A6 22              518                    ret
+26A7 89B8            519                    mov     184,R1
+26A9 E5B8            520                    mov     A,184
+26AB 22              521                    ret
+26AC 89B9            522                    mov     185,R1
+26AE E5B9            523                    mov     A,185
+26B0 22              524                    ret
+26B1 89BA            525                    mov     186,R1
+26B3 E5BA            526                    mov     A,186
+26B5 22              527                    ret
+26B6 89BB            528                    mov     187,R1
+26B8 E5BB            529                    mov     A,187
+26BA 22              530                    ret
+26BB 89BC            531                    mov     188,R1
+26BD E5BC            532                    mov     A,188
+26BF 22              533                    ret
+26C0 89BD            534                    mov     189,R1
+26C2 E5BD            535                    mov     A,189
+26C4 22              536                    ret
+26C5 89BE            537                    mov     190,R1
+26C7 E5BE            538                    mov     A,190
+26C9 22              539                    ret
+26CA 89BF            540                    mov     191,R1
+26CC E5BF            541                    mov     A,191
+26CE 22              542                    ret
+26CF 89C0            543                    mov     192,R1
+26D1 E5C0            544                    mov     A,192
+26D3 22              545                    ret
+26D4 89C1            546                    mov     193,R1
+26D6 E5C1            547                    mov     A,193
+26D8 22              548                    ret
+26D9 89C2            549                    mov     194,R1
+26DB E5C2            550                    mov     A,194
+26DD 22              551                    ret
+26DE 89C3            552                    mov     195,R1
+26E0 E5C3            553                    mov     A,195
+26E2 22              554                    ret
+26E3 89C4            555                    mov     196,R1
+26E5 E5C4            556                    mov     A,196
+26E7 22              557                    ret
+26E8 89C5            558                    mov     197,R1
+26EA E5C5            559                    mov     A,197
+26EC 22              560                    ret
+26ED 89C6            561                    mov     198,R1
+26EF E5C6            562                    mov     A,198
+EXTCAMEL                                                                                             PAGE 11
+
+26F1 22              563                    ret
+26F2 89C7            564                    mov     199,R1
+26F4 E5C7            565                    mov     A,199
+26F6 22              566                    ret
+26F7 89C8            567                    mov     200,R1
+26F9 E5C8            568                    mov     A,200
+26FB 22              569                    ret
+26FC 89C9            570                    mov     201,R1
+26FE E5C9            571                    mov     A,201
+2700 22              572                    ret
+2701 89CA            573                    mov     202,R1
+2703 E5CA            574                    mov     A,202
+2705 22              575                    ret
+2706 89CB            576                    mov     203,R1
+2708 E5CB            577                    mov     A,203
+270A 22              578                    ret
+270B 89CC            579                    mov     204,R1
+270D E5CC            580                    mov     A,204
+270F 22              581                    ret
+2710 89CD            582                    mov     205,R1
+2712 E5CD            583                    mov     A,205
+2714 22              584                    ret
+2715 89CE            585                    mov     206,R1
+2717 E5CE            586                    mov     A,206
+2719 22              587                    ret
+271A 89CF            588                    mov     207,R1
+271C E5CF            589                    mov     A,207
+271E 22              590                    ret
+271F 89D0            591                    mov     208,R1
+2721 E5D0            592                    mov     A,208
+2723 22              593                    ret
+2724 89D1            594                    mov     209,R1
+2726 E5D1            595                    mov     A,209
+2728 22              596                    ret
+2729 89D2            597                    mov     210,R1
+272B E5D2            598                    mov     A,210
+272D 22              599                    ret
+272E 89D3            600                    mov     211,R1
+2730 E5D3            601                    mov     A,211
+2732 22              602                    ret
+2733 89D4            603                    mov     212,R1
+2735 E5D4            604                    mov     A,212
+2737 22              605                    ret
+2738 89D5            606                    mov     213,R1
+273A E5D5            607                    mov     A,213
+273C 22              608                    ret
+273D 89D6            609                    mov     214,R1
+273F E5D6            610                    mov     A,214
+2741 22              611                    ret
+2742 89D7            612                    mov     215,R1
+2744 E5D7            613                    mov     A,215
+2746 22              614                    ret
+2747 89D8            615                    mov     216,R1
+2749 E5D8            616                    mov     A,216
+274B 22              617                    ret
+274C 89D9            618                    mov     217,R1
+274E E5D9            619                    mov     A,217
+2750 22              620                    ret
+EXTCAMEL                                                                                             PAGE 12
+
+2751 89DA            621                    mov     218,R1
+2753 E5DA            622                    mov     A,218
+2755 22              623                    ret
+2756 89DB            624                    mov     219,R1
+2758 E5DB            625                    mov     A,219
+275A 22              626                    ret
+275B 89DC            627                    mov     220,R1
+275D E5DC            628                    mov     A,220
+275F 22              629                    ret
+2760 89DD            630                    mov     221,R1
+2762 E5DD            631                    mov     A,221
+2764 22              632                    ret
+2765 89DE            633                    mov     222,R1
+2767 E5DE            634                    mov     A,222
+2769 22              635                    ret
+276A 89DF            636                    mov     223,R1
+276C E5DF            637                    mov     A,223
+276E 22              638                    ret
+276F 89E0            639                    mov     224,R1
+2771 E5E0            640                    mov     A,224
+2773 22              641                    ret
+2774 89E1            642                    mov     225,R1
+2776 E5E1            643                    mov     A,225
+2778 22              644                    ret
+2779 89E2            645                    mov     226,R1
+277B E5E2            646                    mov     A,226
+277D 22              647                    ret
+277E 89E3            648                    mov     227,R1
+2780 E5E3            649                    mov     A,227
+2782 22              650                    ret
+2783 89E4            651                    mov     228,R1
+2785 E5E4            652                    mov     A,228
+2787 22              653                    ret
+2788 89E5            654                    mov     229,R1
+278A E5E5            655                    mov     A,229
+278C 22              656                    ret
+278D 89E6            657                    mov     230,R1
+278F E5E6            658                    mov     A,230
+2791 22              659                    ret
+2792 89E7            660                    mov     231,R1
+2794 E5E7            661                    mov     A,231
+2796 22              662                    ret
+2797 89E8            663                    mov     232,R1
+2799 E5E8            664                    mov     A,232
+279B 22              665                    ret
+279C 89E9            666                    mov     233,R1
+279E E5E9            667                    mov     A,233
+27A0 22              668                    ret
+27A1 89EA            669                    mov     234,R1
+27A3 E5EA            670                    mov     A,234
+27A5 22              671                    ret
+27A6 89EB            672                    mov     235,R1
+27A8 E5EB            673                    mov     A,235
+27AA 22              674                    ret
+27AB 89EC            675                    mov     236,R1
+27AD E5EC            676                    mov     A,236
+27AF 22              677                    ret
+27B0 89ED            678                    mov     237,R1
+EXTCAMEL                                                                                             PAGE 13
+
+27B2 E5ED            679                    mov     A,237
+27B4 22              680                    ret
+27B5 89EE            681                    mov     238,R1
+27B7 E5EE            682                    mov     A,238
+27B9 22              683                    ret
+27BA 89EF            684                    mov     239,R1
+27BC E5EF            685                    mov     A,239
+27BE 22              686                    ret
+27BF 89F0            687                    mov     240,R1
+27C1 E5F0            688                    mov     A,240
+27C3 22              689                    ret
+27C4 89F1            690                    mov     241,R1
+27C6 E5F1            691                    mov     A,241
+27C8 22              692                    ret
+27C9 89F2            693                    mov     242,R1
+27CB E5F2            694                    mov     A,242
+27CD 22              695                    ret
+27CE 89F3            696                    mov     243,R1
+27D0 E5F3            697                    mov     A,243
+27D2 22              698                    ret
+27D3 89F4            699                    mov     244,R1
+27D5 E5F4            700                    mov     A,244
+27D7 22              701                    ret
+27D8 89F5            702                    mov     245,R1
+27DA E5F5            703                    mov     A,245
+27DC 22              704                    ret
+27DD 89F6            705                    mov     246,R1
+27DF E5F6            706                    mov     A,246
+27E1 22              707                    ret
+27E2 89F7            708                    mov     247,R1
+27E4 E5F7            709                    mov     A,247
+27E6 22              710                    ret
+27E7 89F8            711                    mov     248,R1
+27E9 E5F8            712                    mov     A,248
+27EB 22              713                    ret
+27EC 89F9            714                    mov     249,R1
+27EE E5F9            715                    mov     A,249
+27F0 22              716                    ret
+27F1 89FA            717                    mov     250,R1
+27F3 E5FA            718                    mov     A,250
+27F5 22              719                    ret
+27F6 89FB            720                    mov     251,R1
+27F8 E5FB            721                    mov     A,251
+27FA 22              722                    ret
+27FB 89FC            723                    mov     252,R1
+27FD E5FC            724                    mov     A,252
+27FF 22              725                    ret
+2800 89FD            726                    mov     253,R1
+2802 E5FD            727                    mov     A,253
+2804 22              728                    ret
+2805 89FE            729                    mov     254,R1
+2807 E5FE            730                    mov     A,254
+2809 22              731                    ret
+280A 89FF            732                    mov     255,R1
+280C E5FF            733                    mov     A,255
+280E 22              734                    ret
+                     735    
+                     736    ;----------------------------------------------------------------------------
+EXTCAMEL                                                                                             PAGE 14
+
+                     737    
+                     738                    end
+                     739    
+
+VERSION 1.2h ASSEMBLY COMPLETE, 0 ERRORS FOUND
+EXTCAMEL                                                                                             PAGE 15
+
+ACC. . . . . . . . . . . . . . .  D ADDR  00E0H  PREDEFINED  
+ACKOK. . . . . . . . . . . . . .  C ADDR  2498H  
+BUSY . . . . . . . . . . . . . .    NUMB  0004H  
+DELAY. . . . . . . . . . . . . .  C ADDR  24C2H  
+DO_SFR . . . . . . . . . . . . .  C ADDR  2572H  
+DPH. . . . . . . . . . . . . . .  D ADDR  0083H  PREDEFINED  
+DPL. . . . . . . . . . . . . . .  D ADDR  0082H  PREDEFINED  
+ERROR. . . . . . . . . . . . . .  C ADDR  24D9H  
+I2CERRMSG. . . . . . . . . . . .  C ADDR  24E4H  
+I2CERROR . . . . . . . . . . . .  C ADDR  24D0H  
+I2CGET . . . . . . . . . . . . .  C ADDR  249BH  
+I2CPUT . . . . . . . . . . . . .  C ADDR  246BH  
+I2CSTART . . . . . . . . . . . .  C ADDR  2449H  
+I2CSTOP. . . . . . . . . . . . .  C ADDR  245FH  
+ISHIGH . . . . . . . . . . . . .  C ADDR  2459H  
+NACK . . . . . . . . . . . . . .    NUMB  0008H  
+P1 . . . . . . . . . . . . . . .  D ADDR  0090H  PREDEFINED  
+QUIT . . . . . . . . . . . . . .  C ADDR  24CFH  
+RDSFR. . . . . . . . . . . . . .  C ADDR  2522H  
+READ . . . . . . . . . . . . . .  C ADDR  249DH  
+RUN_CAMEL. . . . . . . . . . . .  C ADDR  2300H  
+SCL. . . . . . . . . . . . . . .  B ADDR  0095H  
+SCLHIGH. . . . . . . . . . . . .  C ADDR  24C3H  
+SDA. . . . . . . . . . . . . . .  B ADDR  0096H  
+SEND . . . . . . . . . . . . . .  C ADDR  247BH  
+SETSCL . . . . . . . . . . . . .  C ADDR  24C5H  
+SETSDA . . . . . . . . . . . . .  C ADDR  244EH  
+SFRERRMSG. . . . . . . . . . . .  C ADDR  24FFH  
+SFRERROR . . . . . . . . . . . .  C ADDR  2517H  
+SFRGETTAB. . . . . . . . . . . .  C ADDR  2591H  
+SFRPUTTAB. . . . . . . . . . . .  C ADDR  258FH  
+STATUS . . . . . . . . . . . . .    NUMB  0018H  
+TEMP1. . . . . . . . . . . . . .    NUMB  000BH  
+TOKENTABLE . . . . . . . . . . .  C ADDR  240EH  
+TOUT . . . . . . . . . . . . . .    NUMB  0002H  
+VECTORTABLE. . . . . . . . . . .  C ADDR  2400H  
+WRSFR. . . . . . . . . . . . . .  C ADDR  254AH  
+XBIT . . . . . . . . . . . . . .  B ADDR  002DH  
