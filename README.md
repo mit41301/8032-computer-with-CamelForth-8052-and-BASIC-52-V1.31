@@ -32,6 +32,9 @@ http://www.camelforth.com/download.php?list.4
 
 It runs under DOS and we need DOSBox to run under Windows 10/11  
 
+$MOD51  Include the 8051 model  
+0a000h  starting address of Camel52  
+
 ```
 8051 Cross-Assembler, Version 1.2h
      (c) Copyright 1984, 1985, 1986, 1987, 1988, 1989, 1990
