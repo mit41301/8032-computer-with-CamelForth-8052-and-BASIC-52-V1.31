@@ -32,6 +32,10 @@ http://www.camelforth.com/download.php?list.4
 
 It runs under DOS and we need DOSBox to run under Windows 10/11  
 
+Tested with DOSBox 0.74-3  under Win 11 (26H2)  
+
+ASM51 also available for Win 11 using Command.COM window  
+
 $MOD51  Include the 8051 model  
 0a000h  starting address of Camel52  
 
