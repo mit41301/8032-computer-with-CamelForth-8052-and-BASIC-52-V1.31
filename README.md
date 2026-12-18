@@ -25,7 +25,6 @@ Download [CamelForth/8052](http://www.camelforth.com/download.php?view.16)
 ## Assembler
 
 MetaLink 8051 Assembler  
-PseudoSam A51 Assembler  
 
 Can be found at  
 
@@ -42,3 +41,4 @@ It runs under DOS and we need DOSBox to run under Windows 10/11
      ASSEMBLY COMPLETE, 0 ERRORS FOUND
  ```
 
+ASM51 Camel52.asm -l
